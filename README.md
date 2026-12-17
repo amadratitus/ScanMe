@@ -27,6 +27,18 @@ Default: teal (#0E6A73), white background, high error correction, four-module qu
 
 ![Example QR code](examples/classic.png)
 
+## Visual customisation (1.1)
+
+```bash
+python scanme.py --url https://example.com --style rounded --finder rounded --name rounded
+python scanme.py --url https://example.com --style circular --name circular
+python scanme.py --url https://example.com --logo logo.png --name branded
+```
+
+Styles: `square` (default), `rounded`, `circular`. Finder styles: `square` (default), `rounded`. Logos are local raster images, embedded in SVG as PNG data. High error correction is required for logos. The centre tile is limited to approximately 15% of symbol width (minimum three modules); logos overlapping reserved patterns are rejected. Styled codes require at least six pixels per module. Test every customised code on your target scanner before publishing. Logo files may contain private imagery; do not commit them accidentally.
+
+![Rounded](examples/rounded.png) ![Circular](examples/circular.png)
+
 ## Tests
 
 ```bash
@@ -39,7 +51,7 @@ Generation is offline. QR contents are readable by anyone who scans them. Comman
 
 ## Roadmap
 
-- 1.1: rounded/circular modules and optional logos
+- 1.1: released — rounded/circular modules, rounded finders and optional logos
 - 1.2: specialised payload helpers (Wi-Fi, vCard, email, SMS, location)
 - 1.3: printable cards and PDF
 - 1.4: batch generation and integrated decoding verification

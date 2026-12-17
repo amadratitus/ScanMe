@@ -5,10 +5,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 import re
+import base64
+from io import BytesIO
 import qrcode
 from PIL import Image, ImageDraw
 
-__version__ = '1.0.0'
+__version__ = '1.1.0'
 LEVELS = {k: getattr(qrcode.constants, 'ERROR_CORRECT_' + k) for k in 'LMQH'}
 
 def color(value):
@@ -20,7 +22,7 @@ def luminance(value):
     channels = [int(value[i:i+2], 16)/255 for i in (1,3,5)]
     return sum(w*(v/12.92 if v <= .04045 else ((v+.055)/1.055)**2.4) for w,v in zip((.2126,.7152,.0722), channels))
 
-def generate(data, output=Path('output'), name='scanme', foreground='#0E6A73', background='#FFFFFF', size=1200, border=4, correction='H', formats=('png','svg'), overwrite=False):
+def generate(data, output=Path('output'), name='scanme', foreground='#0E6A73', background='#FFFFFF', size=1200, border=4, correction='H', formats=('png','svg'), overwrite=False, style="square", finder="square", logo=None):
     if not data.strip():
         raise ValueError('Input must not be empty.')
     color(foreground); color(background)
@@ -38,26 +40,88 @@ def generate(data, output=Path('output'), name='scanme', foreground='#0E6A73', b
     scale = size // n
     if scale < 1:
         raise ValueError(f'Size must be at least {n} pixels for this QR code.')
+    if style not in ('square', 'rounded', 'circular') or finder not in ('square', 'rounded'):
+        raise ValueError('Invalid module or finder style.')
+    if (style != 'square' or finder != 'square' or logo) and scale < 6:
+        raise ValueError('Styled codes require at least six pixels per module.')
+    if logo and correction != 'H':
+        raise ValueError('Logos require high (H) error correction.')
+    logo_image = None
+    if logo:
+        # Limit the cleared centre to roughly 15% of the symbol width.
+        side = max(3, int(qr.modules_count * .15))
+        if side % 2 == 0:
+            side -= 1
+        start = (n - side) // 2
+        with Image.open(logo) as source:
+            logo_image = source.convert('RGBA')
+            logo_image.thumbnail(((side-2)*scale, (side-2)*scale), Image.Resampling.LANCZOS)
+        tile = Image.new('RGB', (side*scale, side*scale), background)
+        tile.paste(logo_image, ((tile.width-logo_image.width)//2, (tile.height-logo_image.height)//2), logo_image)
+        logo_image = tile
     output = Path(output)
     paths = [output / f'{name}.{f}' for f in dict.fromkeys(formats)]
     if not overwrite and any(p.exists() for p in paths):
         raise FileExistsError('Output exists; use --overwrite or choose another name.')
     output.mkdir(parents=True, exist_ok=True)
+    # Keep finder, timing, alignment, format and version modules square.
+    # qrcode exposes the reserved pattern matrix before mapping payload bits.
+    reserved = qrcode.QRCode(version=qr.version)
+    reserved.modules_count = qr.modules_count
+    reserved.modules = [[None]*qr.modules_count for _ in range(qr.modules_count)]
+    reserved.setup_position_probe_pattern(0,0)
+    reserved.setup_position_probe_pattern(qr.modules_count-7,0)
+    reserved.setup_position_probe_pattern(0,qr.modules_count-7)
+    reserved.setup_position_adjust_pattern()
+    reserved.setup_timing_pattern()
+    reserved = reserved.modules
+    if logo_image is not None and any(reserved[y-border][x-border] is not None or x-border == 8 or y-border == 8 for y in range(start,start+side) for x in range(start,start+side)):
+        raise ValueError('Logo would overlap a reserved QR pattern; use a shorter payload or omit the logo.')
+    origins = [(border,border),(n-border-7,border),(border,n-border-7)]
+    def in_finder(x,y):
+        return any(ox <= x < ox+7 and oy <= y < oy+7 for ox,oy in origins)
+    def module_style(x,y):
+        xx, yy = x-border, y-border
+        if xx == 8 or yy == 8 or (qr.version >= 7 and ((xx < 6 and yy >= qr.modules_count-11) or (yy < 6 and xx >= qr.modules_count-11))):
+            return 'square'
+        if reserved is None or reserved[yy][xx] is not None:
+            return 'square'
+        return style
+    root = ET.Element('svg', xmlns='http://www.w3.org/2000/svg', viewBox=f'0 0 {n} {n}', width=str(n*scale), height=str(n*scale))
+    ET.SubElement(root,'rect',width=str(n),height=str(n),fill=background)
+    image = Image.new('RGB', (n*scale,n*scale), background)
+    draw = ImageDraw.Draw(image)
+    def rect(x,y,w,h,fill,r=0):
+        attrs = dict(x=str(x),y=str(y),width=str(w),height=str(h),fill=fill)
+        if r: attrs['rx'] = str(r)
+        ET.SubElement(root,'rect',attrs)
+        bounds = (round(x*scale),round(y*scale),round((x+w)*scale)-1,round((y+h)*scale)-1)
+        if r: draw.rounded_rectangle(bounds,radius=round(r*scale),fill=fill)
+        else: draw.rectangle(bounds,fill=fill)
+    for y,row in enumerate(matrix):
+        for x,dark in enumerate(row):
+            if not dark or (finder == 'rounded' and in_finder(x,y)):
+                continue
+            kind = module_style(x,y)
+            if kind == 'circular':
+                ET.SubElement(root,'circle',cx=str(x+.5),cy=str(y+.5),r='.46',fill=foreground)
+                draw.ellipse((round((x+.04)*scale),round((y+.04)*scale),round((x+.96)*scale)-1,round((y+.96)*scale)-1),fill=foreground)
+            else:
+                rect(x,y,1,1,foreground,.28 if kind == 'rounded' else 0)
+    if finder == 'rounded':
+        for x,y in origins:
+            rect(x,y,7,7,foreground,1)
+            rect(x+1,y+1,5,5,background,.7)
+            rect(x+2,y+2,3,3,foreground,.45)
+    if logo_image is not None:
+        image.paste(logo_image,(start*scale,start*scale))
+        buffer = BytesIO(); logo_image.save(buffer,format='PNG')
+        ET.SubElement(root,'image',x=str(start),y=str(start),width=str(side),height=str(side),href='data:image/png;base64,'+base64.b64encode(buffer.getvalue()).decode('ascii'))
     for path in paths:
         if path.suffix == '.png':
-            image = Image.new('RGB', (n*scale,n*scale), background)
-            draw = ImageDraw.Draw(image)
-            for y,row in enumerate(matrix):
-                for x,dark in enumerate(row):
-                    if dark:
-                        draw.rectangle((x*scale,y*scale,(x+1)*scale-1,(y+1)*scale-1), fill=foreground)
-            image.save(path, dpi=(300,300))
+            image.save(path,dpi=(300,300))
         else:
-            root = ET.Element('svg', xmlns='http://www.w3.org/2000/svg', viewBox=f'0 0 {n} {n}', width=str(n*scale), height=str(n*scale), attrib={'shape-rendering':'crispEdges'})
-            ET.SubElement(root,'rect',width=str(n),height=str(n),fill=background)
-            d = ' '.join(f'M{x} {y}h1v1h-1z' for y,row in enumerate(matrix) for x,dark in enumerate(row) if dark)
-            ET.SubElement(root,'path',d=d,fill=foreground)
-            ET.ElementTree(root).write(path, encoding='utf-8', xml_declaration=True)
+            ET.ElementTree(root).write(path,encoding='utf-8',xml_declaration=True)
     return paths
 
 def main(argv=None):
@@ -73,13 +137,16 @@ def main(argv=None):
     p.add_argument('--format', nargs='+', choices=('png','svg'), default=['png','svg'])
     p.add_argument('--output', type=Path, default=Path('output'))
     p.add_argument('--name', default='scanme'); p.add_argument('--overwrite', action='store_true')
+    p.add_argument('--style', choices=('square','rounded','circular'), default='square')
+    p.add_argument('--finder', choices=('square','rounded'), default='square')
+    p.add_argument('--logo', type=Path, help='Local raster logo; requires H correction')
     a = p.parse_args(argv)
     try:
         if a.url is not None:
             u = urlsplit(a.url)
             if u.scheme not in ('http','https') or not u.hostname or any(c.isspace() for c in a.url):
                 raise ValueError('Provide a valid HTTP or HTTPS URL.')
-        paths = generate(a.url if a.url is not None else a.text, a.output, a.name, a.foreground, a.background, a.size, a.border, a.error_correction, a.format, a.overwrite)
+        paths = generate(a.url if a.url is not None else a.text, a.output, a.name, a.foreground, a.background, a.size, a.border, a.error_correction, a.format, a.overwrite, a.style, a.finder, a.logo)
     except (ValueError, OSError, qrcode.exceptions.DataOverflowError, argparse.ArgumentTypeError) as exc:
         p.error(str(exc))
     for path in paths:
