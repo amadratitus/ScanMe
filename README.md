@@ -2,7 +2,7 @@
 
 Generate. Scan. Connect.
 
-A lightweight offline static QR code generator for URLs and text. No accounts, tracking or external APIs. Python 3.9+.
+A lightweight offline static QR code generator for URLs, text, Wi-Fi, contacts, email, telephone, SMS and geographic locations. No accounts, tracking or external APIs. Python 3.9+.
 
 ## Installation
 
@@ -39,6 +39,22 @@ Styles: `square` (default), `rounded`, `circular`. Finder styles: `square` (defa
 
 ![Rounded](examples/rounded.png) ![Circular](examples/circular.png)
 
+## Specialised payloads (1.2)
+
+```bash
+python scanme.py --wifi Guest --security nopass --name wifi
+python scanme.py --wifi Example --password example-password --security WPA --hidden --name private-wifi
+python scanme.py --email hello@example.com --subject 'Hello' --body 'Nice to meet you' --name email
+python scanme.py --tel +12025550100 --name telephone
+python scanme.py --sms +12025550100 --body 'Hello' --name sms
+python scanme.py --location 45.0 9.0 --name location
+python scanme.py --vcard 'Example Person' --given Example --family Person --contact-email hello@example.com --contact-phone +12025550100 --organization Example --website https://example.com --name contact
+```
+
+Choose exactly one payload type. Wi-Fi supports WPA, WEP and open networks (`nopass`); enterprise authentication is not supported. vCard uses version 3.0. SMS uses the `sms:` URI with an optional body. Scanner and operating-system support varies. All existing styling and output options apply. Longer payloads may require a larger QR symbol or omission of a centre logo.
+
+Wi-Fi passwords are encoded in plaintext, not encrypted. Command-line passwords can be exposed in shell history and process listings. For sensitive data, avoid shared machines and never publish generated private codes. Examples use fictional credentials only.
+
 ## Tests
 
 ```bash
@@ -52,7 +68,7 @@ Generation is offline. QR contents are readable by anyone who scans them. Comman
 ## Roadmap
 
 - 1.1: released — rounded/circular modules, rounded finders and optional logos
-- 1.2: specialised payload helpers (Wi-Fi, vCard, email, SMS, location)
+- 1.2: released — specialised payload helpers (Wi-Fi, vCard, email, telephone, SMS, location)
 - 1.3: printable cards and PDF
 - 1.4: batch generation and integrated decoding verification
 

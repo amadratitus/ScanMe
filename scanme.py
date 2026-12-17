@@ -8,9 +8,10 @@ import re
 import base64
 from io import BytesIO
 import qrcode
+import payloads
 from PIL import Image, ImageDraw
 
-__version__ = '1.1.0'
+__version__ = '1.2.0'
 LEVELS = {k: getattr(qrcode.constants, 'ERROR_CORRECT_' + k) for k in 'LMQH'}
 
 def color(value):
@@ -129,6 +130,23 @@ def main(argv=None):
     p.add_argument('--version', action='version', version=__version__)
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument('--url'); group.add_argument('--text')
+    group.add_argument('--wifi', metavar='SSID')
+    group.add_argument('--email', metavar='ADDRESS')
+    group.add_argument('--tel', metavar='NUMBER')
+    group.add_argument('--sms', metavar='NUMBER')
+    group.add_argument('--location', nargs=2, type=float, metavar=('LAT', 'LON'))
+    group.add_argument('--vcard', metavar='FULL_NAME')
+    p.add_argument('--password', default=None)
+    p.add_argument('--security', choices=('WPA','WEP','nopass'), default=None)
+    p.add_argument('--hidden', action='store_true')
+    p.add_argument('--subject', default=None)
+    p.add_argument('--body', default=None)
+    p.add_argument('--given', default=None)
+    p.add_argument('--family', default=None)
+    p.add_argument('--contact-phone', default=None)
+    p.add_argument('--contact-email', default=None)
+    p.add_argument('--organization', default=None)
+    p.add_argument('--website', default=None)
     p.add_argument('--foreground', type=color, default='#0E6A73')
     p.add_argument('--background', type=color, default='#FFFFFF')
     p.add_argument('--size', type=int, default=1200)
@@ -146,7 +164,28 @@ def main(argv=None):
             u = urlsplit(a.url)
             if u.scheme not in ('http','https') or not u.hostname or any(c.isspace() for c in a.url):
                 raise ValueError('Provide a valid HTTP or HTTPS URL.')
-        paths = generate(a.url if a.url is not None else a.text, a.output, a.name, a.foreground, a.background, a.size, a.border, a.error_correction, a.format, a.overwrite, a.style, a.finder, a.logo)
+        for used, allowed, label in [
+            (a.password is not None or a.security is not None or a.hidden, a.wifi is not None, 'Wi-Fi options'),
+            (a.subject is not None, a.email is not None, '--subject'),
+            (a.body is not None, a.email is not None or a.sms is not None, '--body'),
+            (any(v is not None for v in (a.given,a.family,a.contact_phone,a.contact_email,a.organization,a.website)), a.vcard is not None, 'Contact options'),
+        ]:
+            if used and not allowed: raise ValueError(label + ' require the matching payload type.')
+        if a.wifi is not None:
+            data = payloads.wifi(a.wifi, a.password or '', a.security or 'WPA', a.hidden)
+        elif a.email is not None:
+            data = payloads.email(a.email, a.subject or '', a.body or '')
+        elif a.tel is not None:
+            data = payloads.telephone(a.tel)
+        elif a.sms is not None:
+            data = payloads.sms(a.sms, a.body or '')
+        elif a.location is not None:
+            data = payloads.location(*a.location)
+        elif a.vcard is not None:
+            data = payloads.vcard(a.vcard, a.given or '', a.family or '', a.contact_phone or '', a.contact_email or '', a.organization or '', a.website or '')
+        else:
+            data = a.url if a.url is not None else a.text
+        paths = generate(data, a.output, a.name, a.foreground, a.background, a.size, a.border, a.error_correction, a.format, a.overwrite, a.style, a.finder, a.logo)
     except (ValueError, OSError, qrcode.exceptions.DataOverflowError, argparse.ArgumentTypeError) as exc:
         p.error(str(exc))
     for path in paths:
