@@ -1,7 +1,7 @@
 import unittest
 import tempfile
 from pathlib import Path
-import payloads
+from scanme import payloads
 import scanme
 
 class PayloadTests(unittest.TestCase):

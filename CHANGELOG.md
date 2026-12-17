@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.5.0
+
+- Move implementation into `src/scanme`; add main launcher and package metadata.
+- Preserve legacy launcher and CLI options.
+- Check decoder availability before generation; decode in grayscale.
+- Reject non-text payloads and protect dangling output symlinks.
+- Accept string batch paths; expand regression tests.
+
 ## 1.4.0
 
 - CSV/JSON batch generation and per-row status reports.

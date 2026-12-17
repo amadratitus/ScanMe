@@ -5,7 +5,8 @@ from pathlib import Path
 
 
 def load(path):
-    with Path(path).open(encoding='utf-8-sig', newline='') as stream:
+    path = Path(path)
+    with path.open(encoding='utf-8-sig', newline='') as stream:
         if path.suffix.lower() == '.csv':
             reader = csv.DictReader(stream)
             if not reader.fieldnames or set(reader.fieldnames) != {'name', 'type', 'data'} or len(reader.fieldnames) != 3:

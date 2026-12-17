@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from scanme import main
-from batch import load
+from scanme.batch import load
 
 
 class BatchTests(unittest.TestCase):

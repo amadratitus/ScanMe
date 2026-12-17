@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "scanme"
+dynamic = ["version"]
+description = "Offline QR code generator"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = ["qrcode[pil]==8.2", "reportlab>=4.2,<5"]
+
+[project.optional-dependencies]
+verify = ["opencv-python-headless>=4.8,<5"]
+
+[project.scripts]
+scanme = "scanme.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.dynamic]
+version = {attr = "scanme._version.__version__"}

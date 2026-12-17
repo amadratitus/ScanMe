@@ -1,0 +1,130 @@
+#!/usr/bin/env python3
+"""ScanMe: offline static QR code generator."""
+import argparse
+from pathlib import Path
+from urllib.parse import urlsplit
+from xml.etree import ElementTree as ET
+import re
+import base64
+from io import BytesIO
+import qrcode
+from PIL import Image, ImageDraw
+
+LEVELS = {k: getattr(qrcode.constants, 'ERROR_CORRECT_' + k) for k in 'LMQH'}
+
+def color(value):
+    if not re.fullmatch(r'#[0-9a-fA-F]{6}', value):
+        raise argparse.ArgumentTypeError('Use a six-digit hex colour, e.g. #0E6A73')
+    return value
+
+def luminance(value):
+    channels = [int(value[i:i+2], 16)/255 for i in (1,3,5)]
+    return sum(w*(v/12.92 if v <= .04045 else ((v+.055)/1.055)**2.4) for w,v in zip((.2126,.7152,.0722), channels))
+
+def generate(data, output=Path('output'), name='scanme', foreground='#0E6A73', background='#FFFFFF', size=1200, border=4, correction='H', formats=('png','svg'), overwrite=False, style="square", finder="square", logo=None, *, paper="A6", orientation="portrait", margin=10, title="", caption="", frame="none", align="center", page_size=None):
+    if not isinstance(data, str) or not data.strip():
+        raise ValueError('Input must not be empty.')
+    color(foreground); color(background)
+    if (luminance(background)+.05)/(luminance(foreground)+.05) < 4.5:
+        raise ValueError('Use a dark foreground and light background with contrast of at least 4.5:1.')
+    if not 4 <= border <= 100 or not 1 <= size <= 8192:
+        raise ValueError('Border must be 4–100 modules and size 1–8192 pixels.')
+    if not re.fullmatch(r'[A-Za-z0-9_-]+', name):
+        raise ValueError('Name may contain only letters, digits, underscores and hyphens.')
+    if correction not in LEVELS or not formats or any(f not in ('png','svg','pdf') for f in formats):
+        raise ValueError('Invalid error correction or output format.')
+    qr = qrcode.QRCode(error_correction=LEVELS[correction], border=border)
+    qr.add_data(data); qr.make(fit=True)
+    matrix = qr.get_matrix(); n = len(matrix)
+    scale = size // n
+    if scale < 1:
+        raise ValueError(f'Size must be at least {n} pixels for this QR code.')
+    if style not in ('square', 'rounded', 'circular') or finder not in ('square', 'rounded'):
+        raise ValueError('Invalid module or finder style.')
+    if (style != 'square' or finder != 'square' or logo) and scale < 6:
+        raise ValueError('Styled codes require at least six pixels per module.')
+    if logo and correction != 'H':
+        raise ValueError('Logos require high (H) error correction.')
+    logo_image = None
+    if logo:
+        # Limit the cleared centre to roughly 15% of the symbol width.
+        side = max(3, int(qr.modules_count * .15))
+        if side % 2 == 0:
+            side -= 1
+        start = (n - side) // 2
+        with Image.open(logo) as source:
+            logo_image = source.convert('RGBA')
+            logo_image.thumbnail(((side-2)*scale, (side-2)*scale), Image.Resampling.LANCZOS)
+        tile = Image.new('RGB', (side*scale, side*scale), background)
+        tile.paste(logo_image, ((tile.width-logo_image.width)//2, (tile.height-logo_image.height)//2), logo_image)
+        logo_image = tile
+    output = Path(output)
+    paths = [output / f'{name}.{f}' for f in dict.fromkeys(formats)]
+    if not overwrite and any(p.exists() or p.is_symlink() for p in paths):
+        raise FileExistsError('Output exists; use --overwrite or choose another name.')
+    output.mkdir(parents=True, exist_ok=True)
+    # Keep finder, timing, alignment, format and version modules square.
+    # qrcode exposes the reserved pattern matrix before mapping payload bits.
+    reserved = qrcode.QRCode(version=qr.version)
+    reserved.modules_count = qr.modules_count
+    reserved.modules = [[None]*qr.modules_count for _ in range(qr.modules_count)]
+    reserved.setup_position_probe_pattern(0,0)
+    reserved.setup_position_probe_pattern(qr.modules_count-7,0)
+    reserved.setup_position_probe_pattern(0,qr.modules_count-7)
+    reserved.setup_position_adjust_pattern()
+    reserved.setup_timing_pattern()
+    reserved = reserved.modules
+    if logo_image is not None and any(reserved[y-border][x-border] is not None or x-border == 8 or y-border == 8 for y in range(start,start+side) for x in range(start,start+side)):
+        raise ValueError('Logo would overlap a reserved QR pattern; use a shorter payload or omit the logo.')
+    origins = [(border,border),(n-border-7,border),(border,n-border-7)]
+    def in_finder(x,y):
+        return any(ox <= x < ox+7 and oy <= y < oy+7 for ox,oy in origins)
+    def module_style(x,y):
+        xx, yy = x-border, y-border
+        if xx == 8 or yy == 8 or (qr.version >= 7 and ((xx < 6 and yy >= qr.modules_count-11) or (yy < 6 and xx >= qr.modules_count-11))):
+            return 'square'
+        if reserved is None or reserved[yy][xx] is not None:
+            return 'square'
+        return style
+    root = ET.Element('svg', xmlns='http://www.w3.org/2000/svg', viewBox=f'0 0 {n} {n}', width=str(n*scale), height=str(n*scale))
+    ET.SubElement(root,'rect',width=str(n),height=str(n),fill=background)
+    image = Image.new('RGB', (n*scale,n*scale), background)
+    draw = ImageDraw.Draw(image)
+    def rect(x,y,w,h,fill,r=0):
+        attrs = dict(x=str(x),y=str(y),width=str(w),height=str(h),fill=fill)
+        if r: attrs['rx'] = str(r)
+        ET.SubElement(root,'rect',attrs)
+        bounds = (round(x*scale),round(y*scale),round((x+w)*scale)-1,round((y+h)*scale)-1)
+        if r: draw.rounded_rectangle(bounds,radius=round(r*scale),fill=fill)
+        else: draw.rectangle(bounds,fill=fill)
+    for y,row in enumerate(matrix):
+        for x,dark in enumerate(row):
+            if not dark or (finder == 'rounded' and in_finder(x,y)):
+                continue
+            kind = module_style(x,y)
+            if kind == 'circular':
+                ET.SubElement(root,'circle',cx=str(x+.5),cy=str(y+.5),r='.46',fill=foreground)
+                draw.ellipse((round((x+.04)*scale),round((y+.04)*scale),round((x+.96)*scale)-1,round((y+.96)*scale)-1),fill=foreground)
+            else:
+                rect(x,y,1,1,foreground,.28 if kind == 'rounded' else 0)
+    if finder == 'rounded':
+        for x,y in origins:
+            rect(x,y,7,7,foreground,1)
+            rect(x+1,y+1,5,5,background,.7)
+            rect(x+2,y+2,3,3,foreground,.45)
+    if logo_image is not None:
+        image.paste(logo_image,(start*scale,start*scale))
+        buffer = BytesIO(); logo_image.save(buffer,format='PNG')
+        ET.SubElement(root,'image',x=str(start),y=str(start),width=str(side),height=str(side),href='data:image/png;base64,'+base64.b64encode(buffer.getvalue()).decode('ascii'))
+    pdf = None
+    if 'pdf' in formats:
+        from .printing import make_pdf
+        pdf = make_pdf(image, foreground, paper, orientation, margin, title, caption, frame, align, page_size)
+    for path in paths:
+        if path.suffix == '.pdf':
+            path.write_bytes(pdf)
+        elif path.suffix == '.png':
+            image.save(path,dpi=(300,300))
+        else:
+            ET.ElementTree(root).write(path,encoding='utf-8',xml_declaration=True)
+    return paths
