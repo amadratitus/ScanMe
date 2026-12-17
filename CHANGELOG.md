@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+
+- CSV/JSON batch generation and per-row status reports.
+- Optional offline raster QR decoding and PNG payload verification.
+- Binary Git attributes and concise documentation.
+
 ## 1.3.0
 
 - PDF cards with paper sizes, custom dimensions, titles, captions, margins, frames and alignment.

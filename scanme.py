@@ -11,7 +11,7 @@ import qrcode
 import payloads
 from PIL import Image, ImageDraw
 
-__version__ = '1.3.0'
+__version__ = '1.4.0'
 LEVELS = {k: getattr(qrcode.constants, 'ERROR_CORRECT_' + k) for k in 'LMQH'}
 
 def color(value):
@@ -136,6 +136,10 @@ def main(argv=None):
     p.add_argument('--version', action='version', version=__version__)
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument('--url'); group.add_argument('--text')
+    group.add_argument('--batch', type=Path)
+    group.add_argument('--decode', type=Path)
+    p.add_argument('--verify', action='store_true', help='Verify generated PNG against its payload')
+    p.add_argument('--expected', help='Expected payload for --decode')
     group.add_argument('--wifi', metavar='SSID')
     group.add_argument('--email', metavar='ADDRESS')
     group.add_argument('--tel', metavar='NUMBER')
@@ -174,10 +178,24 @@ def main(argv=None):
     p.add_argument('--align', choices=('left','center','right'), default='center')
     a = p.parse_args(argv)
     try:
-        if a.url is not None:
-            u = urlsplit(a.url)
-            if u.scheme not in ('http','https') or not u.hostname or any(c.isspace() for c in a.url):
+        if a.decode is not None:
+            from verification import decode, verify
+            if a.expected is not None:
+                verify(a.decode, a.expected)
+                print('Verified.')
+            else:
+                print(decode(a.decode))
+            return 0
+        if a.expected is not None:
+            raise ValueError('--expected requires --decode.')
+        if a.verify and 'png' not in a.format:
+            raise ValueError('--verify requires PNG output.')
+        def validate_url(value):
+            u = urlsplit(value)
+            if u.scheme not in ('http','https') or not u.hostname or any(c.isspace() for c in value):
                 raise ValueError('Provide a valid HTTP or HTTPS URL.')
+        if a.url is not None:
+            validate_url(a.url)
         for used, allowed, label in [
             (a.password is not None or a.security is not None or a.hidden, a.wifi is not None, 'Wi-Fi options'),
             (a.subject is not None, a.email is not None, '--subject'),
@@ -199,7 +217,25 @@ def main(argv=None):
             data = payloads.vcard(a.vcard, a.given or '', a.family or '', a.contact_phone or '', a.contact_email or '', a.organization or '', a.website or '')
         else:
             data = a.url if a.url is not None else a.text
-        paths = generate(data, a.output, a.name, a.foreground, a.background, a.size, a.border, a.error_correction, a.format, a.overwrite, a.style, a.finder, a.logo, paper=a.paper, orientation=a.orientation, margin=a.margin, title=a.title, caption=a.caption, frame=a.frame, align=a.align, page_size=a.page_size)
+        def render(data, name):
+            paths = generate(data, a.output, name, a.foreground, a.background, a.size, a.border, a.error_correction, a.format, a.overwrite, a.style, a.finder, a.logo, paper=a.paper, orientation=a.orientation, margin=a.margin, title=a.title, caption=a.caption, frame=a.frame, align=a.align, page_size=a.page_size)
+            if a.verify:
+                from verification import verify
+                verify(next(path for path in paths if path.suffix == '.png'), data)
+            return paths
+        if a.batch is not None:
+            import batch
+            def generate_row(row):
+                if row['type'] not in ('url', 'text'):
+                    raise ValueError('Batch type must be url or text.')
+                if row['type'] == 'url':
+                    validate_url(row['data'])
+                render(row['data'], row['name'])
+            results = batch.run(batch.load(a.batch), generate_row, a.output / 'batch-report.json', a.overwrite)
+            failed = sum(r['status'] == 'failed' for r in results)
+            print(f'Batch: {len(results)-failed} succeeded, {failed} failed. Report: {a.output / "batch-report.json"}')
+            return int(bool(failed))
+        paths = render(data, a.name)
     except (ValueError, OSError, qrcode.exceptions.DataOverflowError, argparse.ArgumentTypeError) as exc:
         p.error(str(exc))
     for path in paths:

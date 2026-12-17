@@ -52,9 +52,19 @@ python -m unittest discover -s tests -v
 
 Default output: `output/`, PNG/SVG, 1200 px target, H correction. Use `--overwrite` to replace files. QR payloads are not encrypted; avoid publishing private codes or credentials. Test codes before printing.
 
-## Roadmap
+## Batch and verification
 
-- 1.4: batch generation and integrated decoding verification.
+```bash
+python scanme.py --batch examples/batch.csv --output output/batch
+python scanme.py --batch examples/batch.json --output output/json
+python -m pip install -r requirements-verify.txt
+python scanme.py --url https://example.com --verify
+python scanme.py --decode output/scanme.png --expected https://example.com
+```
+
+Batch rows: `name,type,data`; type is `url` or `text` (including pre-encoded specialised payloads). Styling and PDF options apply to all rows. Failed rows do not stop the batch; exit status is 1 if any fail. See `batch-report.json` in the output directory. Reports omit payloads. Existing reports require `--overwrite`.
+
+Verification checks PNG only; `--decode` reads raster images and prints the payload unless `--expected` is supplied. Failed verification leaves generated files for inspection. Keep batch inputs private.
 
 ## License
 
