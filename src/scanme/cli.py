@@ -1,13 +1,22 @@
 """ScanMe: offline static QR code generator."""
 import argparse
+import sys
+from .interactive import PRESETS, wizard
 from pathlib import Path
 from urllib.parse import urlsplit
 import qrcode
 from . import __version__, payloads
 from .generator import generate, color, LEVELS
 
-def main(argv=None):
-    p = argparse.ArgumentParser(description=__doc__)
+class InteractiveParser(argparse.ArgumentParser):
+    def error(self, message):
+        raise ValueError(message)
+
+def main(argv=None, *, interactive=False):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv or argv == ["--interactive"]:
+        return wizard(lambda args: main(args, interactive=True))
+    p = (InteractiveParser if interactive else argparse.ArgumentParser)(description=__doc__)
     p.add_argument('--version', action='version', version=__version__)
     group = p.add_mutually_exclusive_group(required=True)
     group.add_argument('--url'); group.add_argument('--text')
@@ -40,8 +49,10 @@ def main(argv=None):
     p.add_argument('--format', nargs='+', choices=('png','svg','pdf'), default=['png','svg'])
     p.add_argument('--output', type=Path, default=Path('output'))
     p.add_argument('--name', default='scanme'); p.add_argument('--overwrite', action='store_true')
-    p.add_argument('--style', choices=('square','rounded','circular'), default='square')
-    p.add_argument('--finder', choices=('square','rounded'), default='square')
+    p.add_argument('--interactive', action='store_true', help='Launch guided menu (used alone)')
+    p.add_argument('--preset', choices=PRESETS, help='Apply a module and finder style together')
+    p.add_argument('--style', choices=('square','rounded','circular'))
+    p.add_argument('--finder', choices=('square','rounded'))
     p.add_argument('--logo', type=Path, help='Local raster logo; requires H correction')
     p.add_argument('--paper', choices=('A4','A5','A6'), default='A6')
     p.add_argument('--page-size', nargs=2, type=float, metavar=('WIDTH_MM','HEIGHT_MM'))
@@ -52,6 +63,11 @@ def main(argv=None):
     p.add_argument('--frame', choices=('none','square','rounded'), default='none')
     p.add_argument('--align', choices=('left','center','right'), default='center')
     a = p.parse_args(argv)
+    if a.interactive:
+        p.error("Use --interactive without other arguments.")
+    style, finder = PRESETS[a.preset or "classic"]
+    a.style = a.style or style
+    a.finder = a.finder or finder
     try:
         if a.decode is not None:
             if a.verify:

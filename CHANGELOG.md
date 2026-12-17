@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.6.0
+
+- Immediate guided input validation, recommended settings, cancellation and concise errors.
+- Multi-resolution decoding retries and preset decoding regression tests.
+
+- Guided interactive CLI for all payloads, batch and decoding.
+- Classic, modern and dots presets; explicit style overrides retained.
+- Unified requirements including OpenCV.
+- Hidden Wi-Fi password input and interactive regression tests.
+
 ## 1.5.0
 
 - Move implementation into `src/scanme`; add main launcher and package metadata.

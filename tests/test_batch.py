@@ -1,3 +1,5 @@
+from contextlib import redirect_stderr
+from io import StringIO
 import json
 import tempfile
 import unittest
@@ -23,7 +25,7 @@ class BatchTests(unittest.TestCase):
             self.assertEqual([r['status'] for r in json.loads(report.read_text())], ['ok','failed','failed','ok'])
             self.assertNotIn('private payload', report.read_text())
             self.assertTrue((root / 'last.png').exists())
-            with self.assertRaises(SystemExit):
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 main(args)
     def test_csv(self):
         with tempfile.TemporaryDirectory() as d:
@@ -39,5 +41,5 @@ class BatchTests(unittest.TestCase):
             self.assertEqual(main(['--text','Hello','--output',d,'--verify']),0)
             args = ['--decode',str(Path(d)/'scanme.png'),'--expected']
             self.assertEqual(main(args+['Hello']),0)
-            with self.assertRaises(SystemExit):
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 main(args+['Wrong'])
