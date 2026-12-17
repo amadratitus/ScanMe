@@ -11,7 +11,7 @@ import qrcode
 import payloads
 from PIL import Image, ImageDraw
 
-__version__ = '1.2.0'
+__version__ = '1.3.0'
 LEVELS = {k: getattr(qrcode.constants, 'ERROR_CORRECT_' + k) for k in 'LMQH'}
 
 def color(value):
@@ -23,7 +23,7 @@ def luminance(value):
     channels = [int(value[i:i+2], 16)/255 for i in (1,3,5)]
     return sum(w*(v/12.92 if v <= .04045 else ((v+.055)/1.055)**2.4) for w,v in zip((.2126,.7152,.0722), channels))
 
-def generate(data, output=Path('output'), name='scanme', foreground='#0E6A73', background='#FFFFFF', size=1200, border=4, correction='H', formats=('png','svg'), overwrite=False, style="square", finder="square", logo=None):
+def generate(data, output=Path('output'), name='scanme', foreground='#0E6A73', background='#FFFFFF', size=1200, border=4, correction='H', formats=('png','svg'), overwrite=False, style="square", finder="square", logo=None, *, paper="A6", orientation="portrait", margin=10, title="", caption="", frame="none", align="center", page_size=None):
     if not data.strip():
         raise ValueError('Input must not be empty.')
     color(foreground); color(background)
@@ -33,7 +33,7 @@ def generate(data, output=Path('output'), name='scanme', foreground='#0E6A73', b
         raise ValueError('Border must be 4–100 modules and size 1–8192 pixels.')
     if not re.fullmatch(r'[A-Za-z0-9_-]+', name):
         raise ValueError('Name may contain only letters, digits, underscores and hyphens.')
-    if correction not in LEVELS or not formats or any(f not in ('png','svg') for f in formats):
+    if correction not in LEVELS or not formats or any(f not in ('png','svg','pdf') for f in formats):
         raise ValueError('Invalid error correction or output format.')
     qr = qrcode.QRCode(error_correction=LEVELS[correction], border=border)
     qr.add_data(data); qr.make(fit=True)
@@ -118,8 +118,14 @@ def generate(data, output=Path('output'), name='scanme', foreground='#0E6A73', b
         image.paste(logo_image,(start*scale,start*scale))
         buffer = BytesIO(); logo_image.save(buffer,format='PNG')
         ET.SubElement(root,'image',x=str(start),y=str(start),width=str(side),height=str(side),href='data:image/png;base64,'+base64.b64encode(buffer.getvalue()).decode('ascii'))
+    pdf = None
+    if 'pdf' in formats:
+        from printing import make_pdf
+        pdf = make_pdf(image, foreground, paper, orientation, margin, title, caption, frame, align, page_size)
     for path in paths:
-        if path.suffix == '.png':
+        if path.suffix == '.pdf':
+            path.write_bytes(pdf)
+        elif path.suffix == '.png':
             image.save(path,dpi=(300,300))
         else:
             ET.ElementTree(root).write(path,encoding='utf-8',xml_declaration=True)
@@ -152,12 +158,20 @@ def main(argv=None):
     p.add_argument('--size', type=int, default=1200)
     p.add_argument('--border', type=int, default=4)
     p.add_argument('--error-correction', choices=LEVELS, default='H')
-    p.add_argument('--format', nargs='+', choices=('png','svg'), default=['png','svg'])
+    p.add_argument('--format', nargs='+', choices=('png','svg','pdf'), default=['png','svg'])
     p.add_argument('--output', type=Path, default=Path('output'))
     p.add_argument('--name', default='scanme'); p.add_argument('--overwrite', action='store_true')
     p.add_argument('--style', choices=('square','rounded','circular'), default='square')
     p.add_argument('--finder', choices=('square','rounded'), default='square')
     p.add_argument('--logo', type=Path, help='Local raster logo; requires H correction')
+    p.add_argument('--paper', choices=('A4','A5','A6'), default='A6')
+    p.add_argument('--page-size', nargs=2, type=float, metavar=('WIDTH_MM','HEIGHT_MM'))
+    p.add_argument('--orientation', choices=('portrait','landscape'), default='portrait')
+    p.add_argument('--margin', type=float, default=10, help='PDF margin in mm')
+    p.add_argument('--title', default='')
+    p.add_argument('--caption', default='')
+    p.add_argument('--frame', choices=('none','square','rounded'), default='none')
+    p.add_argument('--align', choices=('left','center','right'), default='center')
     a = p.parse_args(argv)
     try:
         if a.url is not None:
@@ -185,7 +199,7 @@ def main(argv=None):
             data = payloads.vcard(a.vcard, a.given or '', a.family or '', a.contact_phone or '', a.contact_email or '', a.organization or '', a.website or '')
         else:
             data = a.url if a.url is not None else a.text
-        paths = generate(data, a.output, a.name, a.foreground, a.background, a.size, a.border, a.error_correction, a.format, a.overwrite, a.style, a.finder, a.logo)
+        paths = generate(data, a.output, a.name, a.foreground, a.background, a.size, a.border, a.error_correction, a.format, a.overwrite, a.style, a.finder, a.logo, paper=a.paper, orientation=a.orientation, margin=a.margin, title=a.title, caption=a.caption, frame=a.frame, align=a.align, page_size=a.page_size)
     except (ValueError, OSError, qrcode.exceptions.DataOverflowError, argparse.ArgumentTypeError) as exc:
         p.error(str(exc))
     for path in paths:

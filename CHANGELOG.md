@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0
+
+- PDF cards with paper sizes, custom dimensions, titles, captions, margins, frames and alignment.
+- Retained PNG/SVG exports and payload helpers.
+- Added PDF tests and shortened README.
+
 ## 1.2.0
 
 - Added Wi-Fi, vCard, email, telephone, SMS and geographic location payload helpers.
